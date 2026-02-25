@@ -8,10 +8,10 @@ import (
 	"net"
 )
 
-// ResponseEvent groups a decoded response with its command ID and any error.
+// ResponseEvent groups a decoded response with any error.
+// Use Response.GetCmdId() to get the command ID.
 type ResponseEvent struct {
-	CmdId    int16
-	Response ByteEncodable
+	Response DecodedResponse
 	Err      error
 }
 
@@ -114,32 +114,32 @@ func (c *TcpClient) Send(encodable ByteEncodable) error {
 
 // ReadResponse reads a Packet from the connection, decodes it via the cipher,
 // and uses the Decoder to parse the response.
-// Returns the command ID and the decoded ByteEncodable message.
-func (c *TcpClient) ReadResponse() (int16, ByteEncodable, error) {
+// Returns the decoded DecodedResponse message.
+func (c *TcpClient) ReadResponse() (DecodedResponse, error) {
 	if c.conn == nil {
-		return 0, nil, errors.New("not connected")
+		return nil, errors.New("not connected")
 	}
 	if c.decoder == nil {
-		return 0, nil, errors.New("no decoder configured")
+		return nil, errors.New("no decoder configured")
 	}
 
 	packet, err := c.readPacket()
 	if err != nil {
-		return 0, nil, fmt.Errorf("read packet failed: %w", err)
+		return nil, fmt.Errorf("read packet failed: %w", err)
 	}
 
 	decoded, err := packet.Decode(c.cipher)
 	if err != nil {
-		return 0, nil, fmt.Errorf("decode packet failed: %w", err)
+		return nil, fmt.Errorf("decode packet failed: %w", err)
 	}
 
 	reader := NewBytesReader(decoded.body)
-	cmdId, resp, err := c.decoder.DecodeResponse(reader)
+	resp, err := c.decoder.DecodeResponse(reader)
 	if err != nil {
-		return 0, nil, fmt.Errorf("decode response failed: %w", err)
+		return nil, fmt.Errorf("decode response failed: %w", err)
 	}
 
-	return cmdId, resp, nil
+	return resp, nil
 }
 
 // StartReadLoop starts a background goroutine that continuously reads packets
@@ -161,7 +161,7 @@ func (c *TcpClient) StartReadLoop() <-chan ResponseEvent {
 			case <-c.quitChan:
 				return
 			default:
-				cmdId, resp, err := c.ReadResponse()
+				resp, err := c.ReadResponse()
 				if err != nil {
 					// We might be closing, don't block forever if channels are misaligned
 					select {
@@ -174,7 +174,7 @@ func (c *TcpClient) StartReadLoop() <-chan ResponseEvent {
 					}
 				} else {
 					select {
-					case c.readChan <- ResponseEvent{CmdId: cmdId, Response: resp}:
+					case c.readChan <- ResponseEvent{Response: resp}:
 					case <-c.quitChan:
 					}
 				}

@@ -17,20 +17,23 @@ import (
 // testDecoder is a minimal Decoder implementation for tests.
 type testDecoder struct{}
 
-func (d *testDecoder) DecodeRequest(reader *BytesReader) (int16, ByteEncodable, error) {
-	reader.DecodeVLong() // timestamp
+func (d *testDecoder) DecodeRequest(reader *BytesReader) (DecodedRequest, error) {
+	timestamp, _ := reader.DecodeVLong()
 	cmdId, err := reader.DecodeInt16LE()
-	return cmdId, nil, err
+	return &Request{Timestamp: int64(timestamp), CmdId: cmdId}, err
 }
 
-func (d *testDecoder) DecodeResponse(reader *BytesReader) (int16, ByteEncodable, error) {
-	reader.DecodeVLong() // timestamp
+func (d *testDecoder) DecodeResponse(reader *BytesReader) (DecodedResponse, error) {
+	timestamp, _ := reader.DecodeVLong()
 	cmdId, err := reader.DecodeInt16LE()
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
-	reader.DecodeInt16LE() // resultStatus
-	return cmdId, nil, nil
+	resultStatus, _ := reader.DecodeInt16LE()
+	return &Response{
+		Request:      Request{Timestamp: int64(timestamp), CmdId: cmdId},
+		ResultStatus: resultStatus,
+	}, nil
 }
 
 // echoHandler handles a single connection: reads one packet and writes it back.
@@ -173,13 +176,13 @@ func TestTcpClientSendAndReceive(t *testing.T) {
 	}
 
 	// Read the echoed packet back and decode
-	cmdId, _, err := client.ReadResponse()
+	resp, err := client.ReadResponse()
 	if err != nil {
 		t.Fatalf("ReadResponse failed: %v", err)
 	}
 
-	if cmdId != 42 {
-		t.Errorf("expected CmdId 42, got %d", cmdId)
+	if resp.GetCmdId() != 42 {
+		t.Errorf("expected CmdId 42, got %d", resp.GetCmdId())
 	}
 
 	wg.Wait()
@@ -272,13 +275,13 @@ func TestTcpClientTLS(t *testing.T) {
 		t.Fatalf("Send failed: %v", err)
 	}
 
-	cmdId, _, err := client.ReadResponse()
+	decoded, err := client.ReadResponse()
 	if err != nil {
 		t.Fatalf("ReadResponse failed: %v", err)
 	}
 
-	if cmdId != 99 {
-		t.Errorf("expected CmdId 99, got %d", cmdId)
+	if decoded.GetCmdId() != 99 {
+		t.Errorf("expected CmdId 99, got %d", decoded.GetCmdId())
 	}
 
 	wg.Wait()
@@ -371,8 +374,8 @@ func TestTcpClientAsyncRead(t *testing.T) {
 				t.Fatalf("Async read error: %v", event.Err)
 			}
 			expectedCmdId := int16(42 + i)
-			if event.CmdId != expectedCmdId {
-				t.Errorf("expected CmdId %d, got %d", expectedCmdId, event.CmdId)
+			if event.Response.GetCmdId() != expectedCmdId {
+				t.Errorf("expected CmdId %d, got %d", expectedCmdId, event.Response.GetCmdId())
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatalf("Timeout waiting for async read %d", i)
